@@ -1,3 +1,10 @@
+# [1.8.0](https://github.com/Nibaa/workout-tracker/compare/v1.7.0...v1.8.0) (2026-10-08)
+
+
+### Features
+
+* add paused workouts and flexible workout sets ([8da6bd9](https://github.com/Nibaa/workout-tracker/commit/8da6bd96e2fd7a0913564fce1be929e4ee891148))
+
 # [1.7.0](https://github.com/Nibaa/workout-tracker/compare/v1.6.0...v1.7.0) (2026-08-26)
 
 
