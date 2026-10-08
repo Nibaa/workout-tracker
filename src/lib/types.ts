@@ -108,8 +108,9 @@ export interface WorkoutSession {
 	splitId: string;
 	date: string; // ISO date string
 	startedAt: string;
+	pausedAt?: string;
 	finishedAt?: string;
-	status: 'in-progress' | 'completed';
+	status: 'in-progress' | 'paused' | 'completed';
 	notes?: string;
 }
 
@@ -120,6 +121,12 @@ export interface ExerciseLog {
 	customExerciseName?: string;
 	customExerciseBodyweight?: boolean;
 	slotId?: string;
+	/** Session-specific set structure for extra exercises or custom substitutes */
+	progressionMode?: ExerciseProgressionMode;
+	targetSets?: number;
+	myoActivationTargetReps?: number;
+	myoMiniSetTargetReps?: number;
+	myoMiniSetCount?: number;
 	order: number;
 	startedAt: string;
 	finishedAt?: string;
@@ -146,6 +153,13 @@ export interface RecentTargetSnapshot {
 		weight: number;
 		reps: number;
 	}>;
+}
+
+export interface ExercisePerformanceSnapshot {
+	weight: number;
+	reps: number;
+	sets: SetLog[];
+	progressionMode: ExerciseProgressionMode;
 }
 
 export interface Settings {

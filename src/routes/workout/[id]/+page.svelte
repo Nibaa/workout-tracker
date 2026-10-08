@@ -6,15 +6,26 @@
 		getExerciseSlots, getExerciseLogs, getExercise, getExercises, getSetLogs,
 		finishWorkoutSession, createExerciseLog, getAlternatingExerciseId,
 		createSetLog, getSettings, getAllExerciseIdsForSlot, getLastPerformance, getLastPerformanceForSlot,
+		pauseWorkoutSession,
+		resumeWorkoutSession,
 		updateExerciseSlot, deleteWorkoutSession, planExerciseTargets, type PlannedExerciseSet,
-		isMyoRepSlot,
+		isMyoRepSlot, getExerciseLogProgressionMode,
 		updateSplitDay
 	} from '$lib/store';
 	import { db } from '$lib/db';
-	import type { WorkoutSession, SplitDay, ExerciseSlot, ExerciseLog, SetLog, Exercise, Settings } from '$lib/types';
+	import type { WorkoutSession, SplitDay, ExerciseSlot, ExerciseLog, SetLog, Exercise, Settings, ExercisePerformanceSnapshot, ExerciseProgressionMode } from '$lib/types';
 
 	type SessionExerciseLog = ExerciseLog & { sets: SetLog[]; exercise?: Exercise };
-	type PreviousPerformance = { weight: number; reps: number; sets: SetLog[] };
+	type PreviousPerformance = ExercisePerformanceSnapshot;
+	type SessionExerciseStructureDraft = {
+		progressionMode: ExerciseProgressionMode;
+		targetSets: number;
+		targetReps: number;
+		targetWeight: number;
+		myoActivationTargetReps: number;
+		myoMiniSetTargetReps: number;
+		myoMiniSetCount: number;
+	};
 
 	let session = $state<WorkoutSession | undefined>();
 	let splitDay = $state<SplitDay | undefined>();
@@ -39,11 +50,10 @@
 	let settings = $state<Settings>(getSettings());
 	let showAddExercise = $state(false);
 	let extraExerciseId = $state('');
-	let extraExerciseSets = $state(3);
-	let extraExerciseReps = $state<number | undefined>(8);
-	let extraExerciseWeight = $state<number | undefined>(0);
+	let extraExerciseDraft = $state<SessionExerciseStructureDraft>(createDefaultExerciseStructureDraft());
 	let showSubstituteBySlotId = $state<Record<string, boolean>>({});
 	let substituteExerciseIdsBySlotId = $state<Record<string, string>>({});
+	let substituteDraftsBySlotId = $state<Record<string, SessionExerciseStructureDraft>>({});
 
 	const sessionId = $derived($page.params.id ?? '');
 
@@ -56,6 +66,145 @@
 	onDestroy(() => {
 		clearInterval(timer);
 	});
+
+	function createDefaultExerciseStructureDraft(): SessionExerciseStructureDraft {
+		return {
+			progressionMode: 'standard',
+			targetSets: 3,
+			targetReps: Math.max(1, settings.defaultRepTarget - 4),
+			targetWeight: 0,
+			myoActivationTargetReps: settings.defaultRepTarget,
+			myoMiniSetTargetReps: 4,
+			myoMiniSetCount: 4
+		};
+	}
+
+	function createExerciseStructureDraftFromSlot(slot: typeof slots[number]): SessionExerciseStructureDraft {
+		const preview = slot.previewTargetsByExerciseId?.[slot.suggestedExerciseId ?? slot.exerciseId];
+		const firstSet = preview?.[0];
+		return {
+			progressionMode: slot.progressionMode ?? 'standard',
+			targetSets: slot.targetSets,
+			targetReps: firstSet?.targetReps ?? slot.targetReps ?? Math.max(1, settings.defaultRepTarget - 4),
+			targetWeight: firstSet?.targetWeight ?? 0,
+			myoActivationTargetReps: slot.myoActivationTargetReps ?? firstSet?.targetReps ?? settings.defaultRepTarget,
+			myoMiniSetTargetReps: slot.myoMiniSetTargetReps ?? preview?.[1]?.targetReps ?? 4,
+			myoMiniSetCount: slot.myoMiniSetCount ?? Math.max(1, slot.targetSets - 1)
+		};
+	}
+
+	function applyPreviousPerformanceToDraft(
+		draft: SessionExerciseStructureDraft,
+		performance: PreviousPerformance | null,
+		isBodyweight: boolean
+	) {
+		if (!performance || performance.sets.length === 0) {
+			if (isBodyweight) {
+				draft.targetWeight = 0;
+			}
+			return;
+		}
+
+		const [firstSet, secondSet] = performance.sets;
+		const weight = isBodyweight ? 0 : (firstSet.actualWeight ?? firstSet.targetWeight);
+
+		if (performance.progressionMode === 'myoreps') {
+			draft.progressionMode = 'myoreps';
+			draft.targetWeight = weight;
+			draft.myoActivationTargetReps = firstSet.targetReps;
+			draft.myoMiniSetTargetReps = secondSet?.targetReps ?? 4;
+			draft.myoMiniSetCount = Math.max(1, performance.sets.length - 1);
+			return;
+		}
+
+		draft.progressionMode = 'standard';
+		draft.targetSets = Math.max(1, performance.sets.length);
+		draft.targetReps = firstSet.targetReps;
+		draft.targetWeight = weight;
+	}
+
+	function buildPlannedSetsFromDraft(
+		draft: SessionExerciseStructureDraft,
+		isBodyweight: boolean
+	): PlannedExerciseSet[] {
+		const targetWeight = isBodyweight ? 0 : draft.targetWeight;
+
+		if (draft.progressionMode === 'myoreps') {
+			return [
+				{
+					setNumber: 1,
+					targetWeight,
+					targetReps: draft.myoActivationTargetReps
+				},
+				...Array.from({ length: draft.myoMiniSetCount }, (_, index) => ({
+					setNumber: index + 2,
+					targetWeight,
+					targetReps: draft.myoMiniSetTargetReps
+				}))
+			];
+		}
+
+		return Array.from({ length: draft.targetSets }, (_, index) => ({
+			setNumber: index + 1,
+			targetWeight,
+			targetReps: draft.targetReps
+		}));
+	}
+
+	function getExerciseLogStructureFields(draft: SessionExerciseStructureDraft): Pick<ExerciseLog, 'progressionMode' | 'targetSets' | 'myoActivationTargetReps' | 'myoMiniSetTargetReps' | 'myoMiniSetCount'> {
+		if (draft.progressionMode === 'myoreps') {
+			return {
+				progressionMode: 'myoreps',
+				targetSets: draft.myoMiniSetCount + 1,
+				myoActivationTargetReps: draft.myoActivationTargetReps,
+				myoMiniSetTargetReps: draft.myoMiniSetTargetReps,
+				myoMiniSetCount: draft.myoMiniSetCount
+			};
+		}
+
+		return {
+			progressionMode: 'standard',
+			targetSets: draft.targetSets,
+			myoActivationTargetReps: undefined,
+			myoMiniSetTargetReps: undefined,
+			myoMiniSetCount: undefined
+		};
+	}
+
+	function getSelectedSubstituteExercise(slotId: string): Exercise | undefined {
+		const selectedExerciseId = substituteExerciseIdsBySlotId[slotId];
+		return allExercises.find(exercise => exercise.id === selectedExerciseId);
+	}
+
+	async function createConfiguredExerciseLog(
+		exercise: Exercise,
+		draft: SessionExerciseStructureDraft,
+		slotId?: string
+	): Promise<ExerciseLog | undefined> {
+		if (!session) return undefined;
+
+		const log = await createExerciseLog({
+			sessionId: session.id,
+			exerciseId: exercise.id,
+			slotId,
+			order: getNextLogOrder(),
+			...getExerciseLogStructureFields(draft)
+		});
+
+		const plannedSets = buildPlannedSetsFromDraft(draft, exercise.isBodyweight);
+		for (const plannedSet of plannedSets) {
+			await createSetLog({
+				exerciseLogId: log.id,
+				setNumber: plannedSet.setNumber,
+				targetWeight: plannedSet.targetWeight,
+				targetReps: plannedSet.targetReps,
+				isWarmup: false,
+				completed: false
+			});
+		}
+
+		return log;
+	}
 
 	function updateElapsed() {
 		if (!session) return;
@@ -191,6 +340,23 @@
 		goto(`/workout/${session.id}/complete`);
 	}
 
+	async function handlePauseWorkout() {
+		if (!session) return;
+		await pauseWorkoutSession(session.id);
+		goto('/');
+	}
+
+	async function handleResumeWorkout() {
+		if (!session) return;
+		await resumeWorkoutSession(session.id);
+		session = { ...session, status: 'in-progress', pausedAt: undefined };
+	}
+
+	function formatPausedSince(timestamp: string | undefined): string {
+		if (!timestamp) return 'earlier';
+		return new Date(timestamp).toLocaleString();
+	}
+
 	async function handleAbandonWorkout() {
 		if (!session) return;
 		await deleteWorkoutSession(session.id);
@@ -228,21 +394,13 @@
 		}
 
 		const lastPerformance = await getLastPerformance(exerciseId, session.splitDayId);
-		extraExerciseSets = lastPerformance?.sets.length ?? 3;
-		extraExerciseReps = lastPerformance?.sets[0]?.targetReps ?? Math.max(1, settings.defaultRepTarget - 4);
-		extraExerciseWeight = exercise.isBodyweight
-			? 0
-			: (lastPerformance?.sets[0]
-				? (lastPerformance.sets[0].actualWeight ?? lastPerformance.sets[0].targetWeight)
-				: 0);
+		applyPreviousPerformanceToDraft(extraExerciseDraft, lastPerformance, exercise.isBodyweight);
 	}
 
 	function resetAddExerciseForm() {
 		showAddExercise = false;
 		extraExerciseId = '';
-		extraExerciseSets = 3;
-		extraExerciseReps = Math.max(1, settings.defaultRepTarget - 4);
-		extraExerciseWeight = 0;
+		extraExerciseDraft = createDefaultExerciseStructureDraft();
 	}
 
 	async function handleAddExercise() {
@@ -251,22 +409,8 @@
 		const selectedExercise = allExercises.find(exercise => exercise.id === extraExerciseId);
 		if (!selectedExercise) return;
 
-		const log = await createExerciseLog({
-			sessionId: session.id,
-			exerciseId: selectedExercise.id,
-			order: getNextLogOrder()
-		});
-
-		for (let index = 0; index < extraExerciseSets; index++) {
-			await createSetLog({
-				exerciseLogId: log.id,
-				setNumber: index + 1,
-				targetWeight: selectedExercise.isBodyweight ? 0 : (extraExerciseWeight ?? 0),
-				targetReps: extraExerciseReps ?? settings.defaultRepTarget,
-				isWarmup: false,
-				completed: false
-			});
-		}
+		const log = await createConfiguredExerciseLog(selectedExercise, extraExerciseDraft);
+		if (!log) return;
 
 		resetAddExerciseForm();
 
@@ -292,6 +436,10 @@
 			...substituteExerciseIdsBySlotId,
 			[slot.id]: substituteExerciseIdsBySlotId[slot.id] ?? firstOption.id
 		};
+		substituteDraftsBySlotId = {
+			...substituteDraftsBySlotId,
+			[slot.id]: substituteDraftsBySlotId[slot.id] ?? createExerciseStructureDraftFromSlot(slot)
+		};
 		showSubstituteBySlotId = {
 			...showSubstituteBySlotId,
 			[slot.id]: true
@@ -308,9 +456,19 @@
 	async function handleStartSubstitute(slot: typeof slots[0]) {
 		const selectedExerciseId = substituteExerciseIdsBySlotId[slot.id] ?? getSubstituteExerciseOptions(slot)[0]?.id;
 		if (!selectedExerciseId) return;
+		const selectedExercise = allExercises.find(exercise => exercise.id === selectedExerciseId);
+		if (!selectedExercise) return;
+		const draft = substituteDraftsBySlotId[slot.id] ?? createExerciseStructureDraftFromSlot(slot);
 
 		closeSubstitutePicker(slot.id);
-		await startExercise(slot, selectedExerciseId);
+		const log = await createConfiguredExerciseLog(selectedExercise, draft, slot.id);
+		if (!log) return;
+
+		if (slot.deloadWeight !== undefined) {
+			await updateExerciseSlot(slot.id, { deloadWeight: undefined, deloadReps: undefined });
+		}
+
+		goto(`/workout/${session!.id}/exercise/${log.id}`);
 	}
 
 	async function saveReminderNote() {
@@ -364,7 +522,7 @@
 			return `${prefix}Skipped`;
 		}
 
-		if (slot && isMyoRepSlot(slot)) {
+		if (getExerciseLogProgressionMode(log, slot ?? undefined) === 'myoreps') {
 			const [activationSet, ...miniSets] = completedSets;
 			const weight = activationSet ? (activationSet.actualWeight ?? activationSet.targetWeight) : 0;
 			const weightPrefix = weight > 0 ? `${weight}kg · ` : '';
@@ -444,7 +602,7 @@
 		const firstWeight = firstSet.actualWeight ?? firstSet.targetWeight;
 		const weightPrefix = !exercise?.isBodyweight && firstWeight > 0 ? `${firstWeight}kg x ` : '';
 
-		if (isMyoRepSlot(slot)) {
+		if (performance.progressionMode === 'myoreps') {
 			const activationReps = firstSet.actualReps ?? firstSet.targetReps;
 			const miniSetReps = remainingSets
 				.map(set => set.actualReps ?? set.targetReps)
@@ -465,12 +623,34 @@
 	{#if loading}
 		<div class="text-text-secondary text-center py-12">Loading...</div>
 	{:else if session && splitDay}
+		{#if session.status === 'paused'}
+			<div class="mb-4 rounded-xl border border-warning/50 bg-warning/10 p-4">
+				<div class="flex items-start justify-between gap-3">
+					<div>
+						<p class="text-sm font-semibold text-warning">Workout paused</p>
+						<p class="text-xs text-text-secondary mt-1">Paused since {formatPausedSince(session.pausedAt)}</p>
+					</div>
+					<button
+						onclick={handleResumeWorkout}
+						class="rounded-lg bg-warning px-3 py-2 text-sm font-medium text-white transition-colors hover:bg-yellow-600"
+					>
+						Resume now
+					</button>
+				</div>
+			</div>
+		{/if}
 		<div class="flex items-center justify-between mb-5">
 			<div>
 				<h1 class="text-xl font-bold">{splitDay.name}</h1>
 				<span class="text-text-muted text-sm">Duration: {elapsed}</span>
 			</div>
 			<div class="flex gap-2">
+				<button
+					onclick={handlePauseWorkout}
+					class="text-warning hover:text-yellow-400 text-sm px-2 py-2 transition-colors"
+				>
+					Pause
+				</button>
 				<button
 					onclick={() => showAbandonConfirm = true}
 					class="text-text-muted hover:text-danger text-sm px-2 py-2 transition-colors"
@@ -686,15 +866,22 @@
 							{/if}
 						</div>
 						{#if showSubstituteBySlotId[slot.id] && substituteOptions.length > 0}
+							{@const substituteDraft = substituteDraftsBySlotId[slot.id]}
+							{@const selectedSubstituteExercise = getSelectedSubstituteExercise(slot.id)}
 							<div class="mt-3 rounded-lg border border-dark-border bg-dark-surface p-3 space-y-3">
 								<div class="text-xs text-text-muted">Choose a replacement from your exercise list for this slot.</div>
 								<select
 									value={substituteExerciseIdsBySlotId[slot.id] ?? substituteOptions[0]?.id}
 									onchange={(event) => {
+										const nextExerciseId = (event.currentTarget as HTMLSelectElement).value;
 										substituteExerciseIdsBySlotId = {
 											...substituteExerciseIdsBySlotId,
-											[slot.id]: (event.currentTarget as HTMLSelectElement).value
+											[slot.id]: nextExerciseId
 										};
+										const nextExercise = allExercises.find(exercise => exercise.id === nextExerciseId);
+										if (substituteDraft && nextExercise?.isBodyweight) {
+											substituteDraft.targetWeight = 0;
+										}
 									}}
 									class="w-full bg-dark-card text-text-primary px-3 py-2 rounded-lg border border-dark-border focus:border-accent focus:outline-none"
 								>
@@ -702,6 +889,63 @@
 										<option value={exercise.id}>{exercise.name}</option>
 									{/each}
 								</select>
+								{#if substituteDraft}
+									<div class="space-y-2">
+										<p class="text-xs text-text-secondary">Set style</p>
+										<div class="flex gap-2">
+											<button
+												onclick={() => substituteDraft.progressionMode = 'standard'}
+												class="flex-1 rounded-lg border px-3 py-2 text-sm transition-colors {substituteDraft.progressionMode === 'standard' ? 'border-accent bg-accent/10 text-accent' : 'border-dark-border text-text-secondary'}"
+											>
+												Standard
+											</button>
+											<button
+												onclick={() => substituteDraft.progressionMode = 'myoreps'}
+												class="flex-1 rounded-lg border px-3 py-2 text-sm transition-colors {substituteDraft.progressionMode === 'myoreps' ? 'border-accent bg-accent/10 text-accent' : 'border-dark-border text-text-secondary'}"
+											>
+												Myoreps
+											</button>
+										</div>
+										{#if substituteDraft.progressionMode === 'myoreps'}
+											<div class="grid grid-cols-2 gap-2">
+												<div>
+													<p class="block text-xs text-text-secondary mb-1">Activation reps</p>
+													<input type="number" bind:value={substituteDraft.myoActivationTargetReps} min="1" max="100" aria-label="Substitute activation target reps" class="w-full bg-dark-card px-3 py-2 rounded-lg border border-dark-border" />
+												</div>
+												<div>
+													<p class="block text-xs text-text-secondary mb-1">Mini-set reps</p>
+													<input type="number" bind:value={substituteDraft.myoMiniSetTargetReps} min="1" max="100" aria-label="Substitute mini-set target reps" class="w-full bg-dark-card px-3 py-2 rounded-lg border border-dark-border" />
+												</div>
+												<div>
+													<p class="block text-xs text-text-secondary mb-1">Mini-sets</p>
+													<input type="number" bind:value={substituteDraft.myoMiniSetCount} min="1" max="12" aria-label="Substitute myorep mini-set count" class="w-full bg-dark-card px-3 py-2 rounded-lg border border-dark-border" />
+												</div>
+												<div>
+													<p class="block text-xs text-text-secondary mb-1">Weight</p>
+													<input type="number" bind:value={substituteDraft.targetWeight} min="0" step="0.5" disabled={selectedSubstituteExercise?.isBodyweight ?? false} aria-label="Substitute target weight" class="w-full bg-dark-card px-3 py-2 rounded-lg border border-dark-border disabled:text-text-muted" />
+												</div>
+											</div>
+										{:else}
+											<div class="grid grid-cols-3 gap-2">
+												<div>
+													<p class="block text-xs text-text-secondary mb-1">Sets</p>
+													<input type="number" bind:value={substituteDraft.targetSets} min="1" max="20" aria-label="Substitute set count" class="w-full bg-dark-card px-3 py-2 rounded-lg border border-dark-border" />
+												</div>
+												<div>
+													<p class="block text-xs text-text-secondary mb-1">Reps</p>
+													<input type="number" bind:value={substituteDraft.targetReps} min="1" max="100" aria-label="Substitute target reps" class="w-full bg-dark-card px-3 py-2 rounded-lg border border-dark-border" />
+												</div>
+												<div>
+													<p class="block text-xs text-text-secondary mb-1">Weight</p>
+													<input type="number" bind:value={substituteDraft.targetWeight} min="0" step="0.5" disabled={selectedSubstituteExercise?.isBodyweight ?? false} aria-label="Substitute target weight" class="w-full bg-dark-card px-3 py-2 rounded-lg border border-dark-border disabled:text-text-muted" />
+												</div>
+											</div>
+										{/if}
+										{#if selectedSubstituteExercise?.isBodyweight}
+											<p class="text-xs text-text-muted">This exercise is marked as bodyweight, so weight stays at 0.</p>
+										{/if}
+									</div>
+								{/if}
 								<div class="flex gap-2">
 									<button
 										onclick={() => handleStartSubstitute(slot)}
@@ -762,21 +1006,61 @@
 							<option value={exercise.id}>{exercise.name}</option>
 						{/each}
 					</select>
-					<div class="flex gap-2">
-						<div class="flex-1">
-							<p class="block text-xs text-text-secondary mb-1">Sets</p>
-							<input type="number" bind:value={extraExerciseSets} min="1" max="20" aria-label="Extra exercise set count" class="w-full bg-dark-surface px-3 py-2 rounded-lg border border-dark-border" />
+					<div class="space-y-2">
+						<p class="text-xs text-text-secondary">Set style</p>
+						<div class="flex gap-2">
+							<button
+								onclick={() => extraExerciseDraft.progressionMode = 'standard'}
+								class="flex-1 rounded-lg border px-3 py-2 text-sm transition-colors {extraExerciseDraft.progressionMode === 'standard' ? 'border-accent bg-accent/10 text-accent' : 'border-dark-border text-text-secondary'}"
+							>
+								Standard
+							</button>
+							<button
+								onclick={() => extraExerciseDraft.progressionMode = 'myoreps'}
+								class="flex-1 rounded-lg border px-3 py-2 text-sm transition-colors {extraExerciseDraft.progressionMode === 'myoreps' ? 'border-accent bg-accent/10 text-accent' : 'border-dark-border text-text-secondary'}"
+							>
+								Myoreps
+							</button>
 						</div>
-						<div class="flex-1">
-							<p class="block text-xs text-text-secondary mb-1">Reps</p>
-							<input type="number" bind:value={extraExerciseReps} min="1" max="100" aria-label="Extra exercise target reps" class="w-full bg-dark-surface px-3 py-2 rounded-lg border border-dark-border" />
-						</div>
-						<div class="flex-1">
-							<p class="block text-xs text-text-secondary mb-1">Weight</p>
-							<input type="number" bind:value={extraExerciseWeight} min="0" step="0.5" disabled={selectedExtraExercise?.isBodyweight ?? false}
-								aria-label="Extra exercise target weight"
-								class="w-full bg-dark-surface px-3 py-2 rounded-lg border border-dark-border disabled:text-text-muted" />
-						</div>
+						{#if extraExerciseDraft.progressionMode === 'myoreps'}
+							<div class="grid grid-cols-2 gap-2">
+								<div>
+									<p class="block text-xs text-text-secondary mb-1">Activation reps</p>
+									<input type="number" bind:value={extraExerciseDraft.myoActivationTargetReps} min="1" max="100" aria-label="Extra exercise activation target reps" class="w-full bg-dark-surface px-3 py-2 rounded-lg border border-dark-border" />
+								</div>
+								<div>
+									<p class="block text-xs text-text-secondary mb-1">Mini-set reps</p>
+									<input type="number" bind:value={extraExerciseDraft.myoMiniSetTargetReps} min="1" max="100" aria-label="Extra exercise mini-set target reps" class="w-full bg-dark-surface px-3 py-2 rounded-lg border border-dark-border" />
+								</div>
+								<div>
+									<p class="block text-xs text-text-secondary mb-1">Mini-sets</p>
+									<input type="number" bind:value={extraExerciseDraft.myoMiniSetCount} min="1" max="12" aria-label="Extra exercise myorep mini-set count" class="w-full bg-dark-surface px-3 py-2 rounded-lg border border-dark-border" />
+								</div>
+								<div>
+									<p class="block text-xs text-text-secondary mb-1">Weight</p>
+									<input type="number" bind:value={extraExerciseDraft.targetWeight} min="0" step="0.5" disabled={selectedExtraExercise?.isBodyweight ?? false}
+										aria-label="Extra exercise target weight"
+										class="w-full bg-dark-surface px-3 py-2 rounded-lg border border-dark-border disabled:text-text-muted" />
+								</div>
+							</div>
+						{:else}
+							<div class="grid grid-cols-3 gap-2">
+								<div>
+									<p class="block text-xs text-text-secondary mb-1">Sets</p>
+									<input type="number" bind:value={extraExerciseDraft.targetSets} min="1" max="20" aria-label="Extra exercise set count" class="w-full bg-dark-surface px-3 py-2 rounded-lg border border-dark-border" />
+								</div>
+								<div>
+									<p class="block text-xs text-text-secondary mb-1">Reps</p>
+									<input type="number" bind:value={extraExerciseDraft.targetReps} min="1" max="100" aria-label="Extra exercise target reps" class="w-full bg-dark-surface px-3 py-2 rounded-lg border border-dark-border" />
+								</div>
+								<div>
+									<p class="block text-xs text-text-secondary mb-1">Weight</p>
+									<input type="number" bind:value={extraExerciseDraft.targetWeight} min="0" step="0.5" disabled={selectedExtraExercise?.isBodyweight ?? false}
+										aria-label="Extra exercise target weight"
+										class="w-full bg-dark-surface px-3 py-2 rounded-lg border border-dark-border disabled:text-text-muted" />
+								</div>
+							</div>
+						{/if}
 					</div>
 					{#if selectedExtraExercise?.isBodyweight}
 						<div class="text-xs text-text-muted">This exercise is marked as bodyweight, so weight stays at 0.</div>

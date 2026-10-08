@@ -3,7 +3,7 @@
 	import { goto } from '$app/navigation';
 	import {
 		getSplits, getSplitDays, getExerciseSlots, getActiveSession,
-		getTodaysSplitDay, startWorkoutSession, getExercise,
+		getTodaysSplitDay, startWorkoutSession, getExercise, resumeWorkoutSession,
 		getAlternatingExerciseId, getSettings, getAllExerciseIdsForSlot
 	} from '$lib/store';
 	import type { Split, SplitDay, ExerciseSlot, WorkoutSession, Exercise } from '$lib/types';
@@ -70,8 +70,18 @@
 		goto(`/workout/${session.id}`);
 	}
 
-	function resumeWorkout() {
-		if (activeSession) goto(`/workout/${activeSession.id}`);
+	async function resumeWorkout() {
+		if (!activeSession) return;
+		if (activeSession.status === 'paused') {
+			await resumeWorkoutSession(activeSession.id);
+			activeSession = { ...activeSession, status: 'in-progress', pausedAt: undefined };
+		}
+		goto(`/workout/${activeSession.id}`);
+	}
+
+	function formatPausedSince(timestamp: string | undefined): string {
+		if (!timestamp) return 'earlier';
+		return new Date(timestamp).toLocaleString();
 	}
 </script>
 
@@ -83,17 +93,22 @@
 	{:else if activeSession}
 		<div class="bg-dark-card rounded-xl p-5 border border-accent">
 			<div class="flex items-center gap-3 mb-3">
-				<div class="w-3 h-3 rounded-full bg-success animate-pulse"></div>
-				<h2 class="text-lg font-semibold">Workout In Progress</h2>
+				<div class="w-3 h-3 rounded-full {activeSession.status === 'paused' ? 'bg-warning' : 'bg-success animate-pulse'}"></div>
+				<h2 class="text-lg font-semibold">{activeSession.status === 'paused' ? 'Workout Paused' : 'Workout In Progress'}</h2>
 			</div>
+			{#if activeSession.status === 'paused'}
+				<div class="mb-3 rounded-lg border border-warning/50 bg-warning/10 px-3 py-2 text-sm text-warning">
+					Paused since {formatPausedSince(activeSession.pausedAt)}
+				</div>
+			{/if}
 			<p class="text-text-secondary text-sm mb-4">
-				Started {new Date(activeSession.startedAt).toLocaleTimeString()}
+				Started {new Date(activeSession.startedAt).toLocaleString()}
 			</p>
 			<button
 				onclick={resumeWorkout}
 				class="w-full bg-accent hover:bg-accent-hover text-white font-medium py-3 rounded-lg transition-colors"
 			>
-				Resume Workout
+				{activeSession.status === 'paused' ? 'Resume Paused Workout' : 'Resume Workout'}
 			</button>
 		</div>
 	{:else if splits.length === 0}

@@ -5,11 +5,11 @@
 	import {
 		getSetLogs, updateSetLog, finishExerciseLog, getExercise, getSettings,
 		getIncrementProfile, getNextWeightInProfile, getPrevWeightInProfile, getLastPerformance, getLastPerformanceForSlot,
-		isMyoRepSlot, getExerciseLogs, getExerciseSlots, createExerciseLog, createSetLog,
+		getExerciseLogProgressionMode, pauseWorkoutSession, getExerciseLogs, getExerciseSlots, createExerciseLog, createSetLog,
 		planExerciseTargets, getAlternatingExerciseId, updateExerciseSlot
 	} from '$lib/store';
 	import { db } from '$lib/db';
-	import type { ExerciseLog, SetLog, Exercise, ExerciseSlot, Settings, IncrementProfile, WorkoutSession } from '$lib/types';
+	import type { ExerciseLog, SetLog, Exercise, ExerciseSlot, Settings, IncrementProfile, WorkoutSession, ExercisePerformanceSnapshot } from '$lib/types';
 
 	let exerciseLog = $state<ExerciseLog | undefined>();
 	let exercise = $state<Exercise | undefined>();
@@ -19,7 +19,7 @@
 	let loading = $state(true);
 	let settings = $state<Settings>(getSettings());
 	let profile = $state<IncrementProfile | undefined>();
-	let previousPerformance = $state<{ weight: number; reps: number; sets: SetLog[] } | null>(null);
+	let previousPerformance = $state<ExercisePerformanceSnapshot | null>(null);
 	let showTargetAdjustmentPrompt = $state(false);
 	let adjustedTargetReps = $state<number | undefined>();
 	let exerciseName = $state('');
@@ -82,7 +82,9 @@
 		}
 		sets = await getSetLogs(logId);
 		if (workoutSession && exerciseLog.exerciseId) {
+			const currentProgressionMode = getExerciseLogProgressionMode(exerciseLog, slot);
 			previousPerformance = slot
+				&& currentProgressionMode === (slot.progressionMode ?? 'standard')
 				? await getLastPerformanceForSlot(slot, exerciseLog.exerciseId, workoutSession.splitDayId)
 				: await getLastPerformance(exerciseLog.exerciseId, workoutSession.splitDayId);
 		} else {
@@ -253,6 +255,12 @@
 		await finalizeExercise();
 	}
 
+	async function handlePauseWorkout() {
+		if (!sessionId) return;
+		await pauseWorkoutSession(sessionId);
+		goto('/');
+	}
+
 	function formatTime(seconds: number): string {
 		const m = Math.floor(seconds / 60);
 		const s = seconds % 60;
@@ -260,7 +268,7 @@
 	}
 
 	function getSetLabel(setIndex: number): string {
-		if (!slot || !isMyoRepSlot(slot)) {
+		if (!exerciseLog || getExerciseLogProgressionMode(exerciseLog, slot) !== 'myoreps') {
 			return `Set ${sets[setIndex]?.setNumber ?? setIndex + 1}`;
 		}
 
@@ -273,7 +281,7 @@
 	}
 
 	function getRepsTargetLabel(setIndex: number): string {
-		if (!slot || !isMyoRepSlot(slot)) {
+		if (!exerciseLog || getExerciseLogProgressionMode(exerciseLog, slot) !== 'myoreps') {
 			return 'Session target';
 		}
 
@@ -281,10 +289,10 @@
 	}
 
 	function getMyoRepSummary(): string | null {
-		if (!slot || !isMyoRepSlot(slot)) return null;
-		const activationTarget = slot.myoActivationTargetReps ?? sets[0]?.targetReps;
-		const miniSetTarget = slot.myoMiniSetTargetReps ?? sets[1]?.targetReps;
-		const miniSetCount = slot.myoMiniSetCount ?? Math.max(1, sets.length - 1);
+		if (!exerciseLog || getExerciseLogProgressionMode(exerciseLog, slot) !== 'myoreps') return null;
+		const activationTarget = exerciseLog.myoActivationTargetReps ?? slot?.myoActivationTargetReps ?? sets[0]?.targetReps;
+		const miniSetTarget = exerciseLog.myoMiniSetTargetReps ?? slot?.myoMiniSetTargetReps ?? sets[1]?.targetReps;
+		const miniSetCount = exerciseLog.myoMiniSetCount ?? slot?.myoMiniSetCount ?? Math.max(1, sets.length - 1);
 
 		if (!activationTarget || !miniSetTarget) return 'Myoreps';
 		return `${activationTarget} activation + ${miniSetTarget}×${miniSetCount} mini-sets`;
@@ -302,7 +310,7 @@
 		const firstWeight = firstSet.actualWeight ?? firstSet.targetWeight;
 		const weightPrefix = !isBodyweight && firstWeight > 0 ? `${firstWeight}kg x ` : '';
 
-		if (slot && isMyoRepSlot(slot)) {
+		if (previousPerformance.progressionMode === 'myoreps') {
 			const activationReps = firstSet.actualReps ?? firstSet.targetReps;
 			const miniSetReps = remainingSets
 				.map(set => set.actualReps ?? set.targetReps)
@@ -462,7 +470,7 @@
 	const completedCount = $derived(sets.filter(s => s.completed).length);
 	const currentSet = $derived(sets[currentSetIndex]);
 	const allDone = $derived(sets.length > 0 && sets.every(s => s.completed));
-	const isMyoRep = $derived(slot ? isMyoRepSlot(slot) : false);
+	const isMyoRep = $derived(exerciseLog ? getExerciseLogProgressionMode(exerciseLog, slot) === 'myoreps' : false);
 </script>
 
 <div class="max-w-lg mx-auto px-4 pt-4">
@@ -492,12 +500,20 @@
 					<p class="text-text-secondary text-xs mt-1">Last time: {getPreviousPerformanceSummary()}</p>
 				{/if}
 			</div>
-			<button
-				onclick={finishExercise}
-				class="text-danger text-sm font-medium"
-			>
-				{allDone ? 'Done' : 'End Early'}
-			</button>
+			<div class="flex items-center gap-3">
+				<button
+					onclick={handlePauseWorkout}
+					class="text-warning text-sm font-medium"
+				>
+					Pause
+				</button>
+				<button
+					onclick={finishExercise}
+					class="text-danger text-sm font-medium"
+				>
+					{allDone ? 'Done' : 'End Early'}
+				</button>
+			</div>
 		</div>
 
 		{#if showTargetAdjustmentPrompt}

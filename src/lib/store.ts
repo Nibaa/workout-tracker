@@ -5,7 +5,7 @@ import {
 	type Split, type SplitDay, type Exercise, type ExerciseSlot,
 	type WorkoutSession, type ExerciseLog, type SetLog, type Settings, type MuscleGroup, type Weekday,
 	type IncrementProfile, type WorkoutBreak, type BreakReason, type ExerciseSlotExerciseState,
-	type RecentTargetSnapshot, type ExerciseProgressionMode
+	type RecentTargetSnapshot, type ExerciseProgressionMode, type ExercisePerformanceSnapshot
 } from '$lib/types';
 
 // ─── Settings ───
@@ -222,7 +222,10 @@ export async function deleteExerciseSlot(id: string): Promise<void> {
 // ─── Workout Sessions ───
 
 export async function getActiveSession(): Promise<WorkoutSession | undefined> {
-	return db.workoutSessions.where('status').equals('in-progress').first();
+	const sessions = await db.workoutSessions
+		.filter(session => session.status === 'in-progress' || session.status === 'paused')
+		.sortBy('startedAt');
+	return sessions.at(-1);
 }
 
 export async function getSessionsByDate(date: string): Promise<WorkoutSession[]> {
@@ -254,8 +257,23 @@ export async function startWorkoutSession(splitDayId: string, splitId: string): 
 export async function finishWorkoutSession(id: string, notes?: string): Promise<void> {
 	await db.workoutSessions.update(id, {
 		status: 'completed',
+		pausedAt: undefined,
 		finishedAt: new Date().toISOString(),
 		notes
+	});
+}
+
+export async function pauseWorkoutSession(id: string): Promise<void> {
+	await db.workoutSessions.update(id, {
+		status: 'paused',
+		pausedAt: new Date().toISOString()
+	});
+}
+
+export async function resumeWorkoutSession(id: string): Promise<void> {
+	await db.workoutSessions.update(id, {
+		status: 'in-progress',
+		pausedAt: undefined
 	});
 }
 
@@ -329,6 +347,14 @@ export interface PlannedExerciseSet {
 	setNumber: number;
 	targetWeight: number;
 	targetReps: number;
+}
+
+export function getExerciseLogProgressionMode(exerciseLog: ExerciseLog, slot?: ExerciseSlot): ExerciseProgressionMode {
+	return exerciseLog.progressionMode ?? slot?.progressionMode ?? 'standard';
+}
+
+export function isMyoRepExerciseLog(exerciseLog: ExerciseLog, slot?: ExerciseSlot): boolean {
+	return getExerciseLogProgressionMode(exerciseLog, slot) === 'myoreps';
 }
 
 export function isMyoRepSlot(slot: ExerciseSlot): boolean {
@@ -534,6 +560,7 @@ export async function getLastPerformance(exerciseId: string, splitDayId: string)
 	weight: number;
 	reps: number;
 	sets: SetLog[];
+ 	progressionMode: ExerciseProgressionMode;
 } | null> {
 	return getLastPerformanceByDayIds(exerciseId, [splitDayId]);
 }
@@ -546,16 +573,13 @@ export async function getLastPerformanceForSlot(
 	weight: number;
 	reps: number;
 	sets: SetLog[];
+ 	progressionMode: ExerciseProgressionMode;
 } | null> {
 	const linkedDayIds = await getLinkedProgressionDayIds(slot, exerciseId, splitDayId);
 	return getLastPerformanceByDayIds(exerciseId, linkedDayIds);
 }
 
-async function getLastPerformanceByDayIds(exerciseId: string, splitDayIds: string[]): Promise<{
-	weight: number;
-	reps: number;
-	sets: SetLog[];
-} | null> {
+async function getLastPerformanceByDayIds(exerciseId: string, splitDayIds: string[]): Promise<ExercisePerformanceSnapshot | null> {
 	if (splitDayIds.length === 0) {
 		return null;
 	}
@@ -572,15 +596,22 @@ async function getLastPerformanceByDayIds(exerciseId: string, splitDayIds: strin
 			.toArray();
 
 		if (logs.length > 0) {
+			const log = logs[0];
 			const sets = await db.setLogs
-				.where('exerciseLogId').equals(logs[0].id)
+				.where('exerciseLogId').equals(log.id)
 				.and(s => s.completed && !s.isWarmup)
 				.sortBy('setNumber');
 
 			if (sets.length > 0) {
+				const logSlot = log.slotId ? await db.exerciseSlots.get(log.slotId) : undefined;
 				const lastWeight = sets[0].actualWeight ?? sets[0].targetWeight;
 				const lastReps = Math.min(...sets.map(s => s.actualReps ?? 0));
-				return { weight: lastWeight, reps: lastReps, sets };
+				return {
+					weight: lastWeight,
+					reps: lastReps,
+					sets,
+					progressionMode: getExerciseLogProgressionMode(log, logSlot)
+				};
 			}
 		}
 	}
