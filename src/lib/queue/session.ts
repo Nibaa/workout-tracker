@@ -1,4 +1,4 @@
-import { QUEUE_V1, LIMITS, advanceCursor, canRecommendWork, countRollingWorkingSets, progress, type ActualSet, type QueueSlot } from './policy';
+import { QUEUE_V1, LIMITS, advanceCursor, canRecommendWork, countRollingWorkingSets, progress, type ActualSet, type QueueSlot } from './policy.ts';
 export interface Load { baselineWeight:number; availableWeights:number[] }
 export interface RecordedSet extends ActualSet { id:string; sessionId:string; completedAt:string }
 export interface Bout { id:string; slotIndex:number; plannedWeight:number; sets:RecordedSet[] }
