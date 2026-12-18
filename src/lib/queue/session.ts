@@ -9,6 +9,8 @@ export interface QueueState {
  completed:Bout[];
 }
 export type Command =
+ | {kind:'configure'; exercise:string; load:Load}
+ | {kind:'activate'; confirmed:true}
  | {kind:'start'; sessionId:string}
  | {kind:'finish'; sessionId:string}
  | {kind:'log'; sessionId:string; boutId:string; slotIndex:number; setId:string; actual:ActualSet};
@@ -26,14 +28,28 @@ export function status(s:QueueState,now:string){
  const startingExercise=!s.pending?.sets.some(x=>x.sessionId===session?.id);
  const gate=canRecommendWork({exercisesStarted,workingSets:own.filter(x=>!x.warmup).length,activeMinutes:session?Math.max(0,(t-Date.parse(session.startedAt))/60000):0,rollingWorkingSets:countRollingWorkingSets(sets.map(x=>({completedAt:x.completedAt,warmup:!!x.warmup})),now)},startingExercise);
  const last=s.completed.at(-1);
- return {active:s.active,revision:s.revision,session:session??null,weightConvention:'kg-per-dumbbell',lastCompleted:last?{boutId:last.id,slot:s.slots[last.slotIndex],progression:last.progression??null}:null,next:s.active&&load&&gate.allowed?{slot,slotIndex:s.cursor,weight:s.pending?.plannedWeight??load.baselineWeight,remaining:LIMITS.setsPerExercise-(s.pending?.sets.length??0),boutId:s.pending?.id??null}:null,stopReason:!s.active?'inactive':!load?'unconfigured':gate.reason??null};
+ return {active:s.active,revision:s.revision,session:session??null,slots:s.slots,loads:s.loads,missingLoads:[...new Set(s.slots.map(x=>x.exercise))].filter(x=>!s.loads[x]),recentSets:bouts.flatMap(b=>b.sets.map(a=>({...a,exercise:s.slots[b.slotIndex].exercise}))).slice(-24).reverse(),weightConvention:'kg-per-dumbbell',lastCompleted:last?{boutId:last.id,slot:s.slots[last.slotIndex],progression:last.progression??null}:null,next:s.active&&load&&gate.allowed?{slot,slotIndex:s.cursor,weight:s.pending?.plannedWeight??load.baselineWeight,remaining:LIMITS.setsPerExercise-(s.pending?.sets.length??0),boutId:s.pending?.id??null}:null,stopReason:!s.active?'inactive':!load?'unconfigured':gate.reason??null};
 }
 /** Pure transition. Caller must authenticate, serialize writes, persist atomically and handle idempotency before calling. */
 export function apply(state:QueueState, command:Command, expectedRevision:number, now:string):QueueState{
  if(expectedRevision!==state.revision)throw Error('STALE_REVISION');
- if(!state.active)throw Error('INACTIVE_PROGRAM');
  if(!Number.isFinite(Date.parse(now)))throw Error('INVALID_TIME');
  const s=structuredClone(state), session=openSession(s);
+ if(command.kind==='configure'){
+  if(s.active||s.sessions.length)throw Error('PROGRAM_ALREADY_ACTIVE');
+  if(!s.slots.some(x=>x.exercise===command.exercise))throw Error('INVALID_EXERCISE');
+  const l=command.load;
+  if(!Number.isFinite(l.baselineWeight)||l.baselineWeight<5||l.baselineWeight>40||!l.availableWeights.includes(l.baselineWeight)||l.availableWeights.some(w=>!Number.isFinite(w)||w<5||w>40))throw Error('INVALID_LOAD');
+  s.loads[command.exercise]={baselineWeight:l.baselineWeight,availableWeights:[...new Set(l.availableWeights)].sort((a,b)=>a-b)};
+  s.revision++;return s;
+ }
+ if(command.kind==='activate'){
+  if(command.confirmed!==true)throw Error('CONFIRMATION_REQUIRED');
+  if(s.active)return s;
+  if(s.slots.some(x=>!s.loads[x.exercise]))throw Error('UNCONFIGURED_LOAD');
+  s.active=true;s.revision++;return s;
+ }
+ if(!s.active)throw Error('INACTIVE_PROGRAM');
  if(command.kind==='start'){
   if(session)return s;
   if(s.sessions.some(x=>x.id===command.sessionId))throw Error('DUPLICATE_SESSION');
@@ -68,3 +84,4 @@ export function apply(state:QueueState, command:Command, expectedRevision:number
  }
  s.revision++;return s;
 }
+
