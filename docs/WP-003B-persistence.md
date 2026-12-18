@@ -1,0 +1,9 @@
+# WP-003B: Queue persistence MVP
+
+Neon free integration and DATABASE_URL metadata verified on Vercel. Preview and Production are configured, not Development. Do not change production scope or access production data. No live migration executed.
+
+The previous unexecuted 001 draft used normalized tables that would require reconstructing the session aggregate for each command. For this single-user, low-volume MVP, 001 is replaced with a versioned JSONB aggregate per owner and a separate idempotency ledger. A single authoritative state document stores complete session and set history and progression; no dual-written normalized copy. This makes atomic queue transitions and exact retries straightforward. Document size and request-ledger growth should be monitored; revisit normalization if usage expands. This migration is for a new empty database, not an upgrade from the earlier draft. Do not run against existing records until the target is positively verified.
+
+The server-side repository locks the owner's row, checks request idempotency before expected revision, runs the pure domain transition, and persists state and response in one transaction. Owner UUID must come from verified server-side authentication, never request JSON. No public route exists yet. The Neon adapter is lazy and disabled unless WORKOUT_QUEUE_TEST_ENABLED=true, and always disabled in Vercel production. No credentials in source. PGlite integration test exercises the actual SQL schema and transactions without touching Neon. It does not establish real Neon connectivity or test multi-connection concurrency.
+
+Next: authenticated preview endpoint, controlled synthetic seed, migration execution on verified preview-only database/branch, validate concurrent requests, and shared app/MCP integration. Existing local history untouched.
