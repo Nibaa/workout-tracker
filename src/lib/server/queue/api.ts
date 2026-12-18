@@ -9,8 +9,8 @@ export function authenticate(header:string|null, token:string|undefined, owner:s
 }
 const headers={'Cache-Control':'no-store','Content-Type':'application/json; charset=utf-8'};
 const reply=(body:unknown,status=200)=>new Response(JSON.stringify(body),{status,headers});
-const conflicts=new Set(['STALE_REVISION','REQUEST_CONFLICT','DUPLICATE_SESSION','DUPLICATE_SET','DUPLICATE_BOUT','NO_MATCHING_SESSION','WRONG_SLOT','WRONG_BOUT','INACTIVE_PROGRAM','NO_RECOMMENDED_WORK','UNCONFIGURED_LOAD']);
-const invalid=new Set(['INVALID_REQUEST','INVALID_ID','INVALID_NUMBER','INVALID_TECHNIQUE','INVALID_COMMAND','INVALID_SET','INVALID_TIME']);
+const conflicts=new Set(['STALE_REVISION','REQUEST_CONFLICT','DUPLICATE_SESSION','DUPLICATE_SET','DUPLICATE_BOUT','NO_MATCHING_SESSION','WRONG_SLOT','WRONG_BOUT','INACTIVE_PROGRAM','NO_RECOMMENDED_WORK','UNCONFIGURED_LOAD','PROGRAM_ALREADY_ACTIVE']);
+const invalid=new Set(['INVALID_REQUEST','INVALID_ID','INVALID_NUMBER','INVALID_TECHNIQUE','INVALID_COMMAND','INVALID_SET','INVALID_TIME','INVALID_LOAD','INVALID_EXERCISE','CONFIRMATION_REQUIRED']);
 export async function serveQueue(request:Request, options:{token?:string;owner?:string;repository:()=>QueueRepository;now?:()=>string;diagnostic?:(category:string)=>void}):Promise<Response>{
  const owner=authenticate(request.headers.get('authorization'),options.token,options.owner);
  if(!owner)return reply({error:'UNAUTHORIZED'},401);
@@ -41,3 +41,4 @@ export function queueDiagnosticCategory(error:unknown):string {
  if(typeof code==='string'&&['42P01','42501','3F000','28P01','08001','08006','ECONNREFUSED','ETIMEDOUT'].includes(code))return 'DB_'+code;
  return 'UNKNOWN_BACKEND_FAILURE';
 }
+
