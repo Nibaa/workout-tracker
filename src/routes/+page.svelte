@@ -87,6 +87,10 @@
 
 <div class="max-w-lg mx-auto px-4 pt-6">
 	<h1 class="text-2xl font-bold mb-6">Workout Tracker</h1>
+	<a href="https://workout-assistant-nibaa.courageousnashi16.chatgpt.site" class="block mb-5 rounded-xl border border-dark-border bg-dark-card p-4 hover:border-accent">
+		<span class="block font-semibold">Continuous training</span>
+		<span class="block text-sm text-text-secondary">Open your private rolling workout queue. Your existing tracker and history remain here.</span>
+	</a>
 
 	{#if loading}
 		<div class="text-text-secondary text-center py-12">Loading...</div>
@@ -197,3 +201,4 @@
 		</div>
 	{/if}
 </div>
+
