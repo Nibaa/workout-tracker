@@ -1,7 +1,7 @@
 import { QUEUE_V1, LIMITS, advanceCursor, canRecommendWork, countRollingWorkingSets, progress, type ActualSet, type QueueSlot } from './policy.ts';
 export interface Load { baselineWeight:number; availableWeights:number[] }
 export interface RecordedSet extends ActualSet { id:string; sessionId:string; completedAt:string }
-export interface Bout { id:string; slotIndex:number; plannedWeight:number; sets:RecordedSet[] }
+export interface Bout { id:string; slotIndex:number; plannedWeight:number; sets:RecordedSet[]; progression?:ReturnType<typeof progress> }
 export interface Session { id:string; startedAt:string; finishedAt?:string }
 export interface QueueState {
  active:boolean; revision:number; cursor:number; slots:QueueSlot[];
@@ -25,7 +25,8 @@ export function status(s:QueueState,now:string){
  const exercisesStarted=bouts.filter(b=>b.sets.some(x=>x.sessionId===session?.id)).length;
  const startingExercise=!s.pending?.sets.some(x=>x.sessionId===session?.id);
  const gate=canRecommendWork({exercisesStarted,workingSets:own.filter(x=>!x.warmup).length,activeMinutes:session?Math.max(0,(t-Date.parse(session.startedAt))/60000):0,rollingWorkingSets:countRollingWorkingSets(sets.map(x=>({completedAt:x.completedAt,warmup:!!x.warmup})),now)},startingExercise);
- return {active:s.active,revision:s.revision,session:session??null,next:s.active&&load&&gate.allowed?{slot,slotIndex:s.cursor,weight:s.pending?.plannedWeight??load.baselineWeight,remaining:LIMITS.setsPerExercise-(s.pending?.sets.length??0),boutId:s.pending?.id??null}:null,stopReason:!s.active?'inactive':!load?'unconfigured':gate.reason??null};
+ const last=s.completed.at(-1);
+ return {active:s.active,revision:s.revision,session:session??null,weightConvention:'kg-per-dumbbell',lastCompleted:last?{boutId:last.id,slot:s.slots[last.slotIndex],progression:last.progression??null}:null,next:s.active&&load&&gate.allowed?{slot,slotIndex:s.cursor,weight:s.pending?.plannedWeight??load.baselineWeight,remaining:LIMITS.setsPerExercise-(s.pending?.sets.length??0),boutId:s.pending?.id??null}:null,stopReason:!s.active?'inactive':!load?'unconfigured':gate.reason??null};
 }
 /** Pure transition. Caller must authenticate, serialize writes, persist atomically and handle idempotency before calling. */
 export function apply(state:QueueState, command:Command, expectedRevision:number, now:string):QueueState{
@@ -60,6 +61,7 @@ export function apply(state:QueueState, command:Command, expectedRevision:number
    if(b.sets.length===LIMITS.setsPerExercise){
     const p=progress({slot,baselineWeight:load.baselineWeight,availableWeights:load.availableWeights,sets:b.sets,acrossSessions:new Set(b.sets.map(x=>x.sessionId)).size>1});
     load.baselineWeight=p.weight;
+    b.progression=p;
     s.completed.push(b);delete s.pending;s.cursor=advanceCursor(s.cursor,b.sets.length,s.slots.length);
    }
   }
