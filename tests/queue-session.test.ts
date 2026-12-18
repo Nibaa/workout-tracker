@@ -13,3 +13,15 @@ test('finish and resume partial bout without progression',()=>{let s=log(start(m
 test('stale revision and duplicate set rejected',()=>{const s=log(start(make()),'x1');assert.throws(()=>log(s,'x1'),/DUPLICATE_SET/);assert.throws(()=>apply(s,{kind:'finish',sessionId:'s1'},0,now),/STALE_REVISION/);});
 test('elapsed ceiling hides recommendations but permits actual log',()=>{let s=start(make());const at='2026-12-17T12:21:00Z';assert.equal(status(s,at).stopReason,'session-time');s=log(s,'x1','s1',at);assert.equal(s.pending?.sets.length,1);});
 test('unconfigured weight is not invented',()=>{const s=make();delete s.loads['Incline Press'];assert.equal(status(s,now).stopReason,'unconfigured');assert.throws(()=>start(s),/NO_RECOMMENDED_WORK/);});
+
+test('live queue requires explicitly chosen loads and activation',()=>{
+ let s=createQueue({});
+ assert.equal(status(s,now).missingLoads.length,8);
+ assert.throws(()=>apply(s,{kind:'activate',confirmed:true},s.revision,now),/UNCONFIGURED_LOAD/);
+ assert.throws(()=>apply(s,{kind:'configure',exercise:'Incline Press',load:{baselineWeight:10,availableWeights:[11]}},s.revision,now),/INVALID_LOAD/);
+ for(const exercise of status(s,now).missingLoads)s=apply(s,{kind:'configure',exercise,load:{baselineWeight:10,availableWeights:[10,12]}},s.revision,now);
+ assert.equal(s.active,false);assert.equal(status(s,now).next,null);
+ s=apply(s,{kind:'activate',confirmed:true},s.revision,now);
+ assert.equal(status(s,now).next?.weight,10);
+ assert.throws(()=>apply(s,{kind:'configure',exercise:'Incline Press',load:{baselineWeight:10,availableWeights:[10]}},s.revision,now),/PROGRAM_ALREADY_ACTIVE/);
+});
