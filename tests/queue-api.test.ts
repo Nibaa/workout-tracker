@@ -36,3 +36,15 @@ test('preview seed is isolated and repeatable',async()=>{
   assert.equal((await db.query("SELECT to_regclass('public.workout_queue_state') AS t")).rows[0].t,null);
  }finally{await db.close();}
 });
+
+test('live initialization is inactive, empty and isolated from preview',async()=>{
+ const {PGlite}=await import('@electric-sql/pglite');const {initializeLive}=await import('../src/lib/server/queue/live.ts');
+ const {initializePreview}=await import('../src/lib/server/queue/preview.ts');
+ const db=new PGlite();try{
+  await db.transaction(tx=>initializePreview(tx,owner));
+  await db.transaction(tx=>initializeLive(tx,owner));
+  const live=(await db.query<{state:{active:boolean;loads:object;completed:unknown[]}}>('SELECT state FROM workout_queue_live.workout_queue_state')).rows[0].state;
+  assert.equal(live.active,false);assert.deepEqual(live.loads,{});assert.deepEqual(live.completed,[]);
+  assert.equal((await db.query<{a:boolean}>("SELECT (state->>'active')::boolean AS a FROM workout_queue_preview.workout_queue_state")).rows[0].a,true);
+ }finally{await db.close();}
+});
