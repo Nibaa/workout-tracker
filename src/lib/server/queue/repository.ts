@@ -25,13 +25,19 @@ function number(value: unknown, min: number, max: number, integer = false): numb
 export function parseRequest(value: unknown): Request {
  const r = object(value), c = object(r.command);
  const requestId = id(r.requestId), expectedRevision = number(r.expectedRevision, 0, Number.MAX_SAFE_INTEGER, true);
- const sessionId = id(c.sessionId);
  let command: Command;
- if (c.kind === 'start' || c.kind === 'finish') command = {kind:c.kind, sessionId};
+ if(c.kind==='configure'){
+  if(typeof c.exercise!=='string'||c.exercise.length>100)throw Error('INVALID_EXERCISE');
+  const l=object(c.load);
+  if(!Array.isArray(l.availableWeights)||l.availableWeights.length<1||l.availableWeights.length>100)throw Error('INVALID_LOAD');
+  command={kind:'configure',exercise:c.exercise,load:{baselineWeight:number(l.baselineWeight,5,40),availableWeights:l.availableWeights.map(w=>number(w,5,40))}};
+ }else if(c.kind==='activate'){
+  if(c.confirmed!==true)throw Error('CONFIRMATION_REQUIRED');command={kind:'activate',confirmed:true};
+ }else if (c.kind === 'start' || c.kind === 'finish') command = {kind:c.kind, sessionId:id(c.sessionId)};
  else if (c.kind === 'log') {
   const a = object(c.actual);
   if (a.techniqueConfirmed !== undefined && typeof a.techniqueConfirmed !== 'boolean') throw Error('INVALID_TECHNIQUE');
-  command = {kind:'log', sessionId, boutId:id(c.boutId), setId:id(c.setId), slotIndex:number(c.slotIndex,0,999,true),
+  command = {kind:'log', sessionId:id(c.sessionId), boutId:id(c.boutId), setId:id(c.setId), slotIndex:number(c.slotIndex,0,999,true),
    actual:{weight:number(a.weight,0.01,1000), reps:number(a.reps,0,1000,true),
     ...(a.rir === undefined ? {} : {rir:number(a.rir,0,20)}),
     ...(a.techniqueConfirmed === undefined ? {} : {techniqueConfirmed:a.techniqueConfirmed as boolean})}};
@@ -73,3 +79,4 @@ export class QueueRepository {
   });
  }
 }
+
