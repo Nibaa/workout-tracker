@@ -1,7 +1,7 @@
 name: Queue tests
 on:
   pull_request:
-    paths: ['src/lib/queue/**', 'tests/queue-*.test.ts', '.github/workflows/queue-tests.yml']
+    paths: ['src/lib/queue/**', 'src/lib/server/queue/**', 'db/migrations/**', 'tests/queue-*.test.ts', '.github/workflows/queue-tests.yml', 'package.json', 'package-lock.json']
   workflow_dispatch:
 permissions:
   contents: read
@@ -15,4 +15,5 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '22'
-      - run: node --experimental-strip-types --test tests/queue-policy.test.ts tests/queue-session.test.ts
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: node --experimental-strip-types --test tests/queue-*.test.ts
