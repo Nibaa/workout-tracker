@@ -9,10 +9,11 @@
  let now=$state(new Date().toISOString());
  let view=$derived(status(state,now));
  let reps=$state(6);
- let rir=$state('2');
+ let rir=$state('');
  let technique=$state(false);
  let error=$state('');
  let message=$state('');
+ const reasons:Record<string,string>={increase:'Both sets met the progression criteria.',incomplete:'Both sets are needed.',temporary:'Temporary load; baseline unchanged.','split-bout':'Sets were completed in separate sessions.','below-ceiling':'Rep target was not reached on both sets.',unconfirmed:'Reserve or technique was not confirmed.','different-load':'Actual load differed from the baseline.','max-weight':'No higher configured weight is available.'};
  function command(c:Command){
   try {now=new Date().toISOString();state=apply($state.snapshot(state),c,state.revision,now);error='';return true;}
   catch(e){error=e instanceof Error?e.message:'Unexpected error';return false;}
@@ -24,7 +25,7 @@
   const next=view.next,session=view.session;
   if(!next||!session)return;
   if(command({kind:'log',sessionId:session.id,boutId:next.boutId??crypto.randomUUID(),slotIndex:next.slotIndex,setId:crypto.randomUUID(),actual:{weight:next.weight,reps,rir:rir===''?undefined:Number(rir),techniqueConfirmed:technique}})){
-   message='Demo set recorded.';technique=false;reps=view.next?.slot.minReps??6;
+   message='Demo set recorded.';technique=false;rir='';reps=view.next?.slot.minReps??6;
   }
  }
 </script>
@@ -50,7 +51,14 @@
  </section>
  {:else}<p>No further exercise recommended: {view.stopReason}</p>{/if}
  {#if view.session}<button class="w-full rounded-lg border p-3" onclick={finish}>Finish session</button>{/if}
+ {#if view.lastCompleted?.progression}
+ <section class="rounded-xl border border-dark-border bg-dark-card p-4">
+  <h2 class="font-semibold">{view.lastCompleted.slot.exercise} completed</h2>
+  <p>{view.lastCompleted.progression.reason==='increase'?'New baseline':'Baseline held'}: {view.lastCompleted.progression.weight} kg</p>
+  <p class="text-sm text-text-secondary">{reasons[view.lastCompleted.progression.reason]}</p>
+ </section>
+ {/if}
  <p role="status">{message}</p>
  {#if error}<p role="alert">{error}</p>{/if}
- <button class="text-sm underline" onclick={()=>{state=demoState();now=new Date().toISOString();message='';error='';reps=6;rir='2';technique=false;}}>Reset synthetic demo</button>
+ <button class="text-sm underline" onclick={()=>{state=demoState();now=new Date().toISOString();message='';error='';reps=6;rir='';technique=false;}}>Reset synthetic demo</button>
 </main>
