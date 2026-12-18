@@ -34,7 +34,7 @@ export function parseRequest(value: unknown): Request {
   command = {kind:'log', sessionId, boutId:id(c.boutId), setId:id(c.setId), slotIndex:number(c.slotIndex,0,999,true),
    actual:{weight:number(a.weight,0.01,1000), reps:number(a.reps,0,1000,true),
     ...(a.rir === undefined ? {} : {rir:number(a.rir,0,20)}),
-    ...(a.techniqueConfirmed === undefined ? {} : {techniqueConfirmed:a.techniqueConfirmed})}};
+    ...(a.techniqueConfirmed === undefined ? {} : {techniqueConfirmed:a.techniqueConfirmed as boolean})}};
  } else throw Error('INVALID_COMMAND');
  return { requestId, expectedRevision, command };
 }
