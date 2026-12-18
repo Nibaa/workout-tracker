@@ -1,12 +1,15 @@
 import { Pool } from '@neondatabase/serverless';
+import { initializeLive } from './live.ts';
 import { initializePreview } from './preview.ts';
 import { QueueRepository, type QueryClient, type Transaction } from './repository.ts';
 
 let pool: Pool | undefined;
 
-/** Preview/development only. Do not initialize a connection at build time. */
+/** Strictly separated preview/live namespaces. No connection at build time. */
 function getTransaction(): Transaction {
- if (process.env.VERCEL_ENV !== 'preview' || process.env.WORKOUT_QUEUE_TEST_ENABLED !== 'true') {
+ const preview=process.env.VERCEL_ENV==='preview'&&process.env.WORKOUT_QUEUE_TEST_ENABLED==='true';
+ const live=process.env.VERCEL_ENV==='production'&&process.env.WORKOUT_QUEUE_ENABLED==='true';
+ if (!preview&&!live) {
   throw Error('QUEUE_BACKEND_DISABLED');
  }
  const url = process.env.DATABASE_URL;
@@ -21,7 +24,7 @@ function getTransaction(): Transaction {
     const result = await client.query(sql,values);
     return {rows:result.rows as T[]};
    }};
-   await db.query('SET LOCAL search_path TO workout_queue_preview, pg_catalog');
+   await db.query(preview?'SET LOCAL search_path TO workout_queue_preview, pg_catalog':'SET LOCAL search_path TO workout_queue_live, pg_catalog');
    const result = await fn(db);
    await client.query('COMMIT');
    return result;
@@ -36,4 +39,6 @@ function getTransaction(): Transaction {
 }
 
 export function getQueueRepository(): QueueRepository { return new QueueRepository(getTransaction()); }
-export async function seedPreview(owner:string){ await getTransaction()(db=>initializePreview(db,owner)); }
+export async function seedPreview(owner:string){ if(process.env.VERCEL_ENV!=='preview')throw Error('QUEUE_BACKEND_DISABLED');await getTransaction()(db=>initializePreview(db,owner)); }
+export async function seedLive(owner:string){if(process.env.VERCEL_ENV!=='production')throw Error('QUEUE_BACKEND_DISABLED');await getTransaction()(db=>initializeLive(db,owner));}
+
