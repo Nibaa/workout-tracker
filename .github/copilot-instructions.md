@@ -1,0 +1,1 @@
+Read and follow the repository-root `AGENTS.md` and `PROJECT_CONTEXT.md` before work. They are the canonical cross-tool instructions and current handover; consult the relevant issue/PR and preserve existing review gates.
