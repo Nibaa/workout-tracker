@@ -1,52 +1,19 @@
-# sv
+# Workout Tracker
 
-Everything you need to build a Svelte project, powered by [`sv`](https://github.com/sveltejs/cli).
+Android-first personal workout tracking: preserve the legacy split/history mode and add an optional rolling training queue accessible from app and conversational clients.
 
-## Creating a project
+## Start here for development
 
-If you're seeing this, you've probably already done this step. Congrats!
+- [Project context](PROJECT_CONTEXT.md) — purpose, current baseline, architecture and next steps
+- [Agent instructions](AGENTS.md) — shared handover and project-specific rules
+- [Changelog](CHANGELOG.md) — meaningful changes
+- [GitHub Issues](https://github.com/Nibaa/workout-tracker/issues) — canonical tickets and acceptance criteria
+- [Pull requests](https://github.com/Nibaa/workout-tracker/pulls) — proposed changes and review history
 
-```sh
-# create a new project
-npx sv create my-app
-```
+## Development
 
-## Developing
-
-Once you've created a project and installed dependencies with `npm install` (or `pnpm install` or `yarn`), start a development server:
-
-```sh
-npm run dev
-
-# or start the server and open the app in a new browser tab
-npm run dev -- --open
-```
-
-## Building
-
-To create a production version of your app:
-
-```sh
-npm run build
-```
-
-You can preview the production build with `npm run preview`.
-
-> To deploy your app, you may need to install an [adapter](https://svelte.dev/docs/kit/adapters) for your target environment.
+Node 22. Install with `npm ci`; use `npm run dev`, `npm run check`, `npm run build`, and `node --experimental-strip-types --test tests/queue-*.test.ts`. Never use production data for development. See the project context and work-package docs for architecture and constraints.
 
 ## Releases
 
-Versioning now follows semantic versioning.
-
-- Pushes to `main` run `semantic-release` in GitHub Actions.
-- `fix:` commits create a patch release.
-- `feat:` commits create a minor release.
-- `feat!:` or a `BREAKING CHANGE:` footer creates a major release.
-
-Examples:
-
-```text
-fix: correct alternating exercise completion state
-feat: allow logging both alternating exercises in one workout
-feat!: change export format for workout history
-```
+GitHub Actions runs semantic-release on main. Conventional `fix:` commits produce patch releases, `feat:` minor releases, and breaking commits major releases. `CHANGELOG.md` is generated automatically; do not edit generated release entries manually.
