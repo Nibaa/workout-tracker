@@ -16,3 +16,16 @@ Applies to human and AI contributors. Repository files and GitHub Issues/PRs are
 7. Do not merge over unresolved checks or existing owner review requirements. Keep unrelated work separate. At session end, leave a clean handoff another tool can resume directly from the issue/PR and this repository.
 
 Ticket state: open = backlog/ready/in progress/blocked; record progress and blockers in the issue (and labels when available). Closed = accepted/completed or explicitly declined, with reason. Keep roadmap phases separate from actual issue status.
+
+## Quota-aware development (v2)
+
+Prioritize accepted, tested work per allowance rather than agent count or token volume. Keep the workflow provider-neutral; project constraints and owner approvals always take precedence.
+
+- For ordinary discussion, requirements drafting and brainstorming, prefer unmetered text-only Instant mode if available; avoid automatic escalation when not needed. Agentic execution, advanced reasoning and subagents can still consume shared allowance.
+- Default to a balanced model (e.g. GPT-6.2 Sol Medium) for routine planning, feature work and integration. Reserve frontier models (e.g. Astra or Opus) for architecture, risky changes, difficult debugging and critical review; return to a balanced model afterward.
+- For bounded independent edits, scaffolding, documentation, test fixtures and read-only scans, use a lightweight worker (e.g. GPT-6 Luna Low, Gemini Hydrogen/Helium at suitable effort). Give the worker a ticket, relevant paths, clear acceptance checks and ownership boundaries. Escalate if requirements are ambiguous, validation fails repeatedly or risk increases.
+- Use at most two concurrent subagents by default; delegate only when the benefit exceeds context duplication and coordination overhead. Do small tasks directly when cheaper. Never divide tightly coupled edits across agents; use separate worktrees/branches for independent writes where appropriate.
+- Prefer deterministic tooling: focused searches, existing test/build/lint commands and runtime checks instead of repeated AI reviews. For games, exercise actual gameplay and inspect runtime evidence when practical; compilation alone does not establish playability.
+- Read canonical context once, then inspect relevant paths; avoid repeated full-repo scans, huge logs, speculative rewrites and excessive status prose. Reuse verified results while current. Preserve sufficient evidence for correctness.
+- Check remaining quota when visible; don't assume access, consumption rates or savings. When nearing a limit, checkpoint the issue/PR with completed work, exact validation, blockers and next action so a new session or another authorized provider can resume. Never incur paid overages or transfer private code/data to another provider without owner authorization.
+- In supported Codex clients, use the repository's `.codex/config.toml` and `.codex/agents/routine.toml`. Check the model picker for availability; if a configured model is unavailable, choose an available lower-cost equivalent or use a balanced model with low/medium effort. Do not retry repeatedly or imply that cheap agents are free. In clients ignoring these files, follow this policy manually. Record model/effort and quota change only when readily visible and useful for comparing completed tickets.
